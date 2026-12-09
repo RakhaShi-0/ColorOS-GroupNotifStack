@@ -8,7 +8,7 @@ When you collapse an expanded notification group, the expanded notification card
 
 ## Preview
 
-https://github.com/user-attachments/assets/435e0c27-4d9d-4c18-b70f-4c5e83780bc4
+![Preview](https://github.com/user-attachments/assets/435e0c27-4d9d-4c18-b70f-4c5e83780bc4)
 
 ## Requirements
 

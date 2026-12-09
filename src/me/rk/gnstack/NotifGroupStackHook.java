@@ -755,7 +755,8 @@ public class NotifGroupStackHook {
             if (bg instanceof View) {
                 try { setBgBottom(bg, mainH); } catch (Throwable ignored) {}
             }
-            // Gently center 2-line icon & text vertically inside the 64dp collapsed parent card
+            // Read mChildrenContainer vertical offset (do NOT shift ncc by +2dp, otherwise child0 shifts
+            // down by 2dp during collapse and snaps back up by 2dp when handing off to parent mBackgroundNormal!)
             float nccY = 0f;
             try {
                 if (fChildrenContainer == null) {
@@ -764,9 +765,6 @@ public class NotifGroupStackHook {
                 if (fChildrenContainer != null) {
                     Object ncc = fChildrenContainer.get(row);
                     if (ncc instanceof View) {
-                        if (ms == null && mViewSetTy != null) {
-                            mViewSetTy.invoke(ncc, (float) Math.round(2.0f * sDensity));
-                        }
                         nccY = (Integer) mViewGetTop.invoke(ncc) + (Float) mViewGetTy.invoke(ncc);
                     }
                 }
@@ -974,18 +972,6 @@ public class NotifGroupStackHook {
                     } else {
                         curTop2 = curTop; curBot2 = curBot; curInset2 = curInset; curR2 = curR; effAlpha2 = layerAlpha;
                     }
-                }
-
-                // Gently apply 2dp NCC centering offset as Layer 1 lands
-                if (ms.handedOff[0] && fChildrenContainer != null && mViewSetTy != null) {
-                    try {
-                        float t0 = Math.max(0f, Math.min(1f, (nowMs - ms.handoffMs[0]) / 320.0f));
-                        Object ncc = fChildrenContainer.get(row);
-                        if (ncc instanceof View) {
-                            float targetTy = (float) Math.round(2.0f * sDensity);
-                            mViewSetTy.invoke(ncc, (float) Math.round(targetTy * interpolateMorph(t0)));
-                        }
-                    } catch (Throwable ignored) {}
                 }
 
                 // Keep driving animation frames until morph finishes (even if ColorOS kills collapse early!).

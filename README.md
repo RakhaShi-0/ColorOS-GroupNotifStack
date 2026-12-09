@@ -6,6 +6,10 @@ By default, ColorOS / OxygenOS / realme UI renders collapsed notification groups
 
 When you collapse an expanded notification group, the expanded notification cards smoothly morph in real time (shrinking from their actual variable heights and widths) right back into their stacked slots behind the parent card.
 
+## Preview
+
+https://github.com/user-attachments/assets/435e0c27-4d9d-4c18-b70f-4c5e83780bc4
+
 ## Requirements
 
 - Root (Magisk, KernelSU, KernelSU-Next, or APatch)

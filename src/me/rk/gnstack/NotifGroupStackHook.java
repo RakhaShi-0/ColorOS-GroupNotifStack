@@ -161,7 +161,7 @@ public class NotifGroupStackHook {
             });
 
             // 2. Shorten NotificationBackgroundView (MetaBallBlurDrawable + oplusColorBg)
-            //    IMMEDIATELY to (rowH - fullPad) whenever collapsed (eliminates O -> o reset on collapse!).
+            //    IMMEDIATELY to exactParentH for BOTH parent and collapsing child0 (0px height delta on landing!).
             XposedHelpers.findAndHookMethod(bgCls, "setActualHeight", int.class, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
@@ -172,14 +172,23 @@ public class NotifGroupStackHook {
                         Object parent = mViewGetParent.invoke(bgView);
                         if (parent == null || !rowCls.isInstance(parent)) return;
 
-                        int layers = getCollapsedGroupLayers(parent);
-                        if (layers <= 0) return;
-
                         int h = (Integer) param.args[0];
-                        int pad = getStackPadPx(layers);
                         int minMainH = (int) (24f * sDensity);
-                        if (h > pad + minMainH) {
-                            param.args[0] = h - pad;
+                        int exactParentH = getParentHeightPx();
+                        int layers = getCollapsedGroupLayers(parent);
+                        if (layers > 0) {
+                            int pad = getStackPadPx(layers);
+                            if (h > pad + minMainH) {
+                                param.args[0] = Math.min(h - pad, exactParentH);
+                            }
+                        } else if (h > exactParentH) {
+                            Object ncc = mViewGetParent.invoke(parent);
+                            if (ncc != null && ncc.getClass().getSimpleName().contains("ChildrenContainer")) {
+                                Object groupRow = mViewGetParent.invoke(ncc);
+                                if (groupRow != null && rowCls.isInstance(groupRow) && getCollapsedGroupLayers(groupRow) > 0) {
+                                    param.args[0] = exactParentH;
+                                }
+                            }
                         }
                     } catch (Throwable ignored) {}
                 }
@@ -191,10 +200,19 @@ public class NotifGroupStackHook {
                     try {
                         Object parent = mViewGetParent.invoke(bgView);
                         if (parent == null || !rowCls.isInstance(parent)) return;
-                        int layers = getCollapsedGroupLayers(parent);
                         int targetH = (Integer) param.args[0];
-                        if (layers > 0 && targetH > (int) (24f * sDensity)) {
+                        if (targetH <= (int) (24f * sDensity)) return;
+                        int layers = getCollapsedGroupLayers(parent);
+                        if (layers > 0) {
                             setBgBottom(bgView, targetH);
+                        } else {
+                            Object ncc = mViewGetParent.invoke(parent);
+                            if (ncc != null && ncc.getClass().getSimpleName().contains("ChildrenContainer")) {
+                                Object groupRow = mViewGetParent.invoke(ncc);
+                                if (groupRow != null && rowCls.isInstance(groupRow) && getCollapsedGroupLayers(groupRow) > 0) {
+                                    setBgBottom(bgView, targetH);
+                                }
+                            }
                         }
                     } catch (Throwable ignored) {}
                 }
@@ -293,7 +311,7 @@ public class NotifGroupStackHook {
                                 int exactParentH = getParentHeightPx();
                                 int baseH = (rowH > pad + (int) (24f * sDensity))
                                     ? (rowH - pad) : (Integer) vGetH.invoke(host);
-                                targetH = sMorphStates.containsKey(parent) ? Math.min(baseH, exactParentH) : baseH;
+                                targetH = Math.min(baseH, exactParentH);
                             } else {
                                 // Check if this is child0 inside a collapsing group (childRow -> NotificationChildrenContainer -> groupRow)!
                                 // Clamping child0's background to 64dp (o) eliminates the 90dp (O) card covering o during collapse!
@@ -740,9 +758,8 @@ public class NotifGroupStackHook {
             if (rowH <= pad + minMainH) return;
 
             int exactParentH = getParentHeightPx();
-            // During active collapse morphing, keep parent card locked at exact 64dp (o)
-            // so clipOutPath never erases morphing child cards below 64dp!
-            int mainH = (ms != null) ? Math.min(rowH - pad, exactParentH) : (rowH - pad);
+            // Always lock collapsed parent card height to exactParentH (shrinks naturally if rowH - pad < exactParentH)
+            int mainH = Math.min(rowH - pad, exactParentH);
             int clipTop = (mGetClipTop != null) ? (Integer) mGetClipTop.invoke(row) : 0;
             int clipBot = (mGetClipBottom != null) ? (Integer) mGetClipBottom.invoke(row) : 0;
             int visibleH = rowH - clipBot;

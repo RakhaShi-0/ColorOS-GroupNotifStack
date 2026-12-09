@@ -6,10 +6,14 @@ By default, ColorOS / OxygenOS / realme UI renders collapsed notification groups
 
 When you collapse an expanded notification group, the expanded notification cards smoothly morph in real time (shrinking from their actual variable heights and widths) right back into their stacked slots behind the parent card.
 
-## Preview
+## Screenshots
 
-<p align="center">
-  <img src="Preview.gif" width="300" alt="GNStack Preview" />
+<p align="left">
+  <img src="https://github.com/user-attachments/assets/4174e615-3bd6-45ac-ab99-98a6a86c73f2" width="300" alt="GNStack Preview 1" />
+</p>
+
+<p align="right">
+  <img src="https://github.com/user-attachments/assets/e11d5abd-2e1f-4852-b215-debb1a65acb2" width="300" alt="GNStack Preview 2" />
 </p>
 
 ## Requirements

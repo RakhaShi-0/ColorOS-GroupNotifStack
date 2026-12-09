@@ -1,4 +1,4 @@
-# GroupNotifStack (GNStack)
+# ColorOS-GroupNotifStack (GNStack)
 
 ## What it does
 
@@ -8,7 +8,9 @@ When you collapse an expanded notification group, the expanded notification card
 
 ## Preview
 
-![Preview](https://github.com/user-attachments/assets/435e0c27-4d9d-4c18-b70f-4c5e83780bc4)
+<p align="center">
+  <img src="Preview.gif" width="300" alt="GNStack Preview" />
+</p>
 
 ## Requirements
 

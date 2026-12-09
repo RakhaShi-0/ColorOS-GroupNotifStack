@@ -28,7 +28,7 @@ When you collapse an expanded notification group, the expanded notification card
 - KernelSU-Next
 - LSPosed 2.2.1
 
-It should work across ColorOS 16 / realme UI 7 devices of any screen resolution, DPI, or font scale. All dimensions scale dynamically from `DisplayMetrics.density`, `Configuration.fontScale`, and live notification card width (`cardW`), so it adapts to HD+, FHD+, QHD+, Portrait, and Landscape without hardcoded pixel assumptions.
+It should work across ColorOS 16 / OxygenOS 16 / realme UI 7 devices of any screen resolution, DPI, or font scale. All dimensions scale dynamically from `DisplayMetrics.density`, `Configuration.fontScale`, and live notification card width (`cardW`), so it adapts to HD+, FHD+, QHD+, Portrait, and Landscape without hardcoded pixel assumptions.
 
 If a device or ROM does not expose Oplus `PlatformBlurDrawable`, the hook gracefully falls back to a clean translucent card fill rather than crashing SystemUI.
 

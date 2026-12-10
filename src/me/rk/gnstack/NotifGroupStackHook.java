@@ -10,9 +10,9 @@ import java.lang.reflect.Method;
 import java.util.List;
 
 /**
- * NotifGroupStackCardModule v5.0 — NotificationStackScrollLayout.drawChild() True Behind-Parent Stacking
+ * GNStack — Stacked Notification Group Cards
  *
- * The cleanest, zero-clipping, zero-race-condition architecture on ColorOS 16:
+ * Attached RenderNode behind-parent stacking with live native blur and smooth collapse morphing:
  * 1. ExpandableNotificationRow.getCollapsedHeight() / getIntrinsicHeight():
  *    Reserves +10dp (2 notifs) or +18dp (3+ notifs) of open space outside/below the parent card.
  * 2. NotificationBackgroundView.setActualHeight(int) + setBottom(mainBottom):
@@ -47,6 +47,8 @@ public class NotifGroupStackHook {
     private static Field fPrivateLayout = null;
     private static Field fMenuRow = null;
     private static Method mGetMenuView = null;
+    private static Method mViewSetPivotY = null;
+    private static Method mViewSetScaleY = null;
     private static Field fBgActualWidth = null;
     private static Field fBgExpandAnimRunning = null;
     private static Field fBgNormalColor = null;
@@ -678,7 +680,7 @@ public class NotifGroupStackHook {
             float cardLeft, float cardW, float inset, float top, float bottom, float radius,
             int fallbackColor, int brightVeilColor, int pbdAlpha, float effTx) throws Exception {
         float pbdLeft = cardLeft - effTx;
-        float clampMargin = 1.5f * sDensity;
+        float clampMargin = 1.5f * sDensity + inset * 0.35f;
         float left = Math.max(pbdLeft + clampMargin, cardLeft + inset);
         float right = Math.min(pbdLeft + cardW - clampMargin, cardLeft + cardW - inset);
         float effR = (Math.abs(effTx) > 1.0f) ? Math.max(radius, 18.0f * sDensity) : radius;
@@ -706,8 +708,9 @@ public class NotifGroupStackHook {
                         scaleY = (float) h / (float) origH;
                         drawH = origH;
                     }
-                    if (Math.abs(scaleY - 1.0f) > 0.001f) {
-                        mCanvasScale.invoke(canvas, 1.0f, scaleY, pbdLeft, top);
+                    float scaleX = (Math.abs(effTx) <= 1.0f) ? ((right - left) / cardW) : 1.0f;
+                    if (Math.abs(scaleX - 1.0f) > 0.001f || Math.abs(scaleY - 1.0f) > 0.001f) {
+                        mCanvasScale.invoke(canvas, scaleX, scaleY, pbdLeft + cardW * 0.5f, top);
                     }
                     mCanvasTranslate.invoke(canvas, pbdLeft, top);
                     sDrSetBounds.invoke(pbd, 0, 0, origW, drawH);
@@ -780,35 +783,21 @@ public class NotifGroupStackHook {
             if (bg instanceof View) {
                 try { setBgBottom(bg, mainH); } catch (Throwable ignored) {}
             }
-            // Align swipe-left menu (gear & trash icons) vertically with parent card (mainH) so morphing has zero downward bump!
-            try {
-                if (fMenuRow == null) fMenuRow = findField(row.getClass(), "mMenuRow");
-                if (fMenuRow != null) {
-                    Object menuRow = fMenuRow.get(row);
-                    if (menuRow != null) {
-                        if (mGetMenuView == null) mGetMenuView = menuRow.getClass().getMethod("getMenuView");
-                        Object mv = mGetMenuView.invoke(menuRow);
-                        if (mv instanceof View) {
-                            if (mViewSetTy == null) mViewSetTy = View.class.getMethod("setTranslationY", float.class);
-                            mViewSetTy.invoke(mv, -pad * 0.20f);
+            // Only read mChildrenContainer vertical offset during active collapse morph (0 reflection overhead at rest!)
+            float nccY = 0f;
+            if (ms != null) {
+                try {
+                    if (fChildrenContainer == null) {
+                        fChildrenContainer = findField(row.getClass(), "mChildrenContainer");
+                    }
+                    if (fChildrenContainer != null) {
+                        Object ncc = fChildrenContainer.get(row);
+                        if (ncc instanceof View) {
+                            nccY = (Integer) mViewGetTop.invoke(ncc) + (Float) mViewGetTy.invoke(ncc);
                         }
                     }
-                }
-            } catch (Throwable ignored) {}
-            // Read mChildrenContainer vertical offset (do NOT shift ncc by +2dp, otherwise child0 shifts
-            // down by 2dp during collapse and snaps back up by 2dp when handing off to parent mBackgroundNormal!)
-            float nccY = 0f;
-            try {
-                if (fChildrenContainer == null) {
-                    fChildrenContainer = findField(row.getClass(), "mChildrenContainer");
-                }
-                if (fChildrenContainer != null) {
-                    Object ncc = fChildrenContainer.get(row);
-                    if (ncc instanceof View) {
-                        nccY = (Integer) mViewGetTop.invoke(ncc) + (Float) mViewGetTy.invoke(ncc);
-                    }
-                }
-            } catch (Throwable ignored) {}
+                } catch (Throwable ignored) {}
+            }
 
             int rowW = (Integer) mViewGetWidth.invoke(row);
             if (rowW < (int) (36f * sDensity)) return;
@@ -834,6 +823,22 @@ public class NotifGroupStackHook {
             float effTx = (Math.abs(bgTx) > 0.5f) ? bgTx
                 : (Math.abs(swipeTx) > 0.5f ? swipeTx
                 : (Math.abs(bgLeft) > 0.5f ? bgLeft : privTx));
+            if (effTx < -0.5f) {
+                try {
+                    if (fMenuRow == null) fMenuRow = findField(row.getClass(), "mMenuRow");
+                    if (fMenuRow != null) {
+                        Object menuRow = fMenuRow.get(row);
+                        if (menuRow != null) {
+                            if (mGetMenuView == null) mGetMenuView = menuRow.getClass().getMethod("getMenuView");
+                            Object mv = mGetMenuView.invoke(menuRow);
+                            if (mv instanceof View) {
+                                if (mViewSetTy == null) mViewSetTy = View.class.getMethod("setTranslationY", float.class);
+                                mViewSetTy.invoke(mv, -pad * 0.19f);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
             float bgTy = (bg instanceof View && bgReady) ? (Float) mViewGetTy.invoke(bg) : 0f;
             float bgSx = (bg instanceof View && bgReady && mViewGetScaleX != null) ? (Float) mViewGetScaleX.invoke(bg) : 1.0f;
             float bgSy = (bg instanceof View && bgReady && mViewGetScaleY != null) ? (Float) mViewGetScaleY.invoke(bg) : 1.0f;

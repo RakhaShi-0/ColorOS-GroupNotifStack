@@ -36,6 +36,7 @@ public class NotifGroupStackHook {
     private static Method mAreChildrenExpanded = null;
     private static Method mGetAttachedChildren = null;
     private static Method mGetActualHeight = null;
+    private static Method mGetTranslation = null;
     private static Method mGetCollapsedHeight = null;
     private static Method mGetClipTop = null;
     private static Method mGetClipBottom = null;
@@ -43,6 +44,9 @@ public class NotifGroupStackHook {
 
     private static Field fBgNormal = null;
     private static Field fChildrenContainer = null;
+    private static Field fPrivateLayout = null;
+    private static Field fMenuRow = null;
+    private static Method mGetMenuView = null;
     private static Field fBgActualWidth = null;
     private static Field fBgExpandAnimRunning = null;
     private static Field fBgNormalColor = null;
@@ -116,6 +120,7 @@ public class NotifGroupStackHook {
             mAreChildrenExpanded = rowCls.getMethod("areChildrenExpanded");
             mGetAttachedChildren = rowCls.getMethod("getAttachedChildren");
             mGetActualHeight = rowCls.getMethod("getActualHeight");
+            try { mGetTranslation = rowCls.getMethod("getTranslation"); } catch (Throwable ignored) {}
             try {
                 mGetClipTop = rowCls.getMethod("getClipTopAmount");
                 mGetClipBottom = rowCls.getMethod("getClipBottomAmount");
@@ -671,24 +676,25 @@ public class NotifGroupStackHook {
 
     private static void drawChildWithParentBlur(Object canvas, Object pbd,
             float cardLeft, float cardW, float inset, float top, float bottom, float radius,
-            int fallbackColor, int brightVeilColor, int pbdAlpha) throws Exception {
-        float left = cardLeft + inset;
-        float right = cardLeft + cardW - inset;
+            int fallbackColor, int brightVeilColor, int pbdAlpha, float effTx) throws Exception {
+        float pbdLeft = cardLeft - effTx;
+        float clampMargin = 1.5f * sDensity;
+        float left = Math.max(pbdLeft + clampMargin, cardLeft + inset);
+        float right = Math.min(pbdLeft + cardW - clampMargin, cardLeft + cardW - inset);
+        float effR = (Math.abs(effTx) > 1.0f) ? Math.max(radius, 18.0f * sDensity) : radius;
         int h = Math.round(bottom - top);
         int origW = Math.round(cardW);
         if (right - left <= 4f || h <= 4 || origW <= 4) return;
         if (pbd != null && sDrGetBounds != null && sDrSetBounds != null && sDrDraw != null && mCanvasTranslate != null) {
             Object origR = sDrGetBounds.invoke(pbd);
             int ol = sRectL.getInt(origR), ot = sRectT.getInt(origR), or = sRectR.getInt(origR), ob = sRectB.getInt(origR);
-            float scaleX = (right - left) / cardW;
-            float cx = cardLeft + cardW * 0.5f;
             sDrawingChildBlur.set(Boolean.TRUE);
             mCanvasSave.invoke(canvas);
             try {
                 // Clip to exact rounded rectangle so 1-layer & 2-layer bottom corners are always razor-sharp
                 if (sChildPath != null && mCanvasClipPath != null) {
                     mPathReset.invoke(sChildPath);
-                    mPathAddRound.invoke(sChildPath, left, top, right, bottom, radius, radius, sDirCw);
+                    mPathAddRound.invoke(sChildPath, left, top, right, bottom, effR, effR, sDirCw);
                     mCanvasClipPath.invoke(canvas, sChildPath);
                 }
                 mCanvasSave.invoke(canvas);
@@ -700,8 +706,10 @@ public class NotifGroupStackHook {
                         scaleY = (float) h / (float) origH;
                         drawH = origH;
                     }
-                    mCanvasScale.invoke(canvas, scaleX, scaleY, cx, top);
-                    mCanvasTranslate.invoke(canvas, cardLeft, top);
+                    if (Math.abs(scaleY - 1.0f) > 0.001f) {
+                        mCanvasScale.invoke(canvas, 1.0f, scaleY, pbdLeft, top);
+                    }
+                    mCanvasTranslate.invoke(canvas, pbdLeft, top);
                     sDrSetBounds.invoke(pbd, 0, 0, origW, drawH);
                     if (sDrSetAlpha != null) sDrSetAlpha.invoke(pbd, Math.max(0, Math.min(255, pbdAlpha)));
                     sDrDraw.invoke(pbd, canvas);
@@ -772,6 +780,21 @@ public class NotifGroupStackHook {
             if (bg instanceof View) {
                 try { setBgBottom(bg, mainH); } catch (Throwable ignored) {}
             }
+            // Align swipe-left menu (gear & trash icons) vertically with parent card (mainH) so morphing has zero downward bump!
+            try {
+                if (fMenuRow == null) fMenuRow = findField(row.getClass(), "mMenuRow");
+                if (fMenuRow != null) {
+                    Object menuRow = fMenuRow.get(row);
+                    if (menuRow != null) {
+                        if (mGetMenuView == null) mGetMenuView = menuRow.getClass().getMethod("getMenuView");
+                        Object mv = mGetMenuView.invoke(menuRow);
+                        if (mv instanceof View) {
+                            if (mViewSetTy == null) mViewSetTy = View.class.getMethod("setTranslationY", float.class);
+                            mViewSetTy.invoke(mv, -pad * 0.20f);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
             // Read mChildrenContainer vertical offset (do NOT shift ncc by +2dp, otherwise child0 shifts
             // down by 2dp during collapse and snaps back up by 2dp when handing off to parent mBackgroundNormal!)
             float nccY = 0f;
@@ -792,17 +815,36 @@ public class NotifGroupStackHook {
 
             // Local coordinates inside ExpandableNotificationRow (0, 0) .. (rowW, rowH)
             float bgTx = (bg instanceof View && bgReady) ? (Float) mViewGetTx.invoke(bg) : 0f;
+            float bgLeft = (bg instanceof View && bgReady) ? (Integer) mViewGetLeft.invoke(bg) : 0f;
+            float swipeTx = (mGetTranslation != null) ? (Float) mGetTranslation.invoke(row) : 0f;
+            float privTx = 0f;
+            if (Math.abs(bgTx) < 0.5f && Math.abs(swipeTx) < 0.5f && Math.abs(bgLeft) < 0.5f) {
+                try {
+                    if (fPrivateLayout == null) fPrivateLayout = findField(row.getClass(), "mPrivateLayout");
+                    if (fPrivateLayout != null) {
+                        Object pl = fPrivateLayout.get(row);
+                        if (pl instanceof View) privTx = (Float) mViewGetTx.invoke(pl);
+                    }
+                    if (Math.abs(privTx) < 0.5f && fChildrenContainer != null) {
+                        Object ncc = fChildrenContainer.get(row);
+                        if (ncc instanceof View) privTx = (Float) mViewGetTx.invoke(ncc);
+                    }
+                } catch (Throwable ignored) {}
+            }
+            float effTx = (Math.abs(bgTx) > 0.5f) ? bgTx
+                : (Math.abs(swipeTx) > 0.5f ? swipeTx
+                : (Math.abs(bgLeft) > 0.5f ? bgLeft : privTx));
             float bgTy = (bg instanceof View && bgReady) ? (Float) mViewGetTy.invoke(bg) : 0f;
             float bgSx = (bg instanceof View && bgReady && mViewGetScaleX != null) ? (Float) mViewGetScaleX.invoke(bg) : 1.0f;
             float bgSy = (bg instanceof View && bgReady && mViewGetScaleY != null) ? (Float) mViewGetScaleY.invoke(bg) : 1.0f;
             if (bgSx < 0.1f || bgSy < 0.1f) return;
 
-            float cardLeft = bgTx;
-            float cardRight = bgTx + rowW;
+            float cardLeft = effTx;
+            float cardRight = effTx + rowW;
             if (bg instanceof View) {
                 int actW = (fBgActualWidth != null) ? fBgActualWidth.getInt(bg) : 0;
                 if (actW > (int) (36f * sDensity) && actW <= rowW) {
-                    cardLeft = bgTx + (rowW - actW) * 0.5f;
+                    cardLeft = effTx + (rowW - actW) * 0.5f;
                     cardRight = cardLeft + actW;
                 }
             }
@@ -1028,7 +1070,7 @@ public class NotifGroupStackHook {
                 // Eliminates double-blur GPU overdraw AND double-opacity overlap during morphing!
                 if (effAlpha1 >= 0.02f) {
                     drawChildWithParentBlur(canvas, pbd, cardLeft, cardW, curInset1, curTop1, curBot1,
-                        curR1, c1, veil1, Math.round(245f * effAlpha1));
+                        curR1, c1, veil1, Math.round(245f * effAlpha1), effTx);
                 }
 
                 if (layers >= 2 && effAlpha2 >= 0.02f) {
@@ -1039,7 +1081,7 @@ public class NotifGroupStackHook {
                         mCanvasClipOutPath.invoke(canvas, sPath);
                     }
                     drawChildWithParentBlur(canvas, pbd, cardLeft, cardW, curInset2, curTop2, curBot2,
-                        curR2, c2, veil2, Math.round(235f * effAlpha2));
+                        curR2, c2, veil2, Math.round(235f * effAlpha2), effTx);
                 }
 
                 if (!sLoggedFirst) {

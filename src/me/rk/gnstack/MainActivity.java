@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Stacked Notification Group Cards • v1.0.0");
+        subtitle.setText("Stacked Notification Group Cards • v1.0.1");
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         subtitle.setTextColor(textSecondary);
         subtitle.setPadding(0, dp(4), 0, dp(18));

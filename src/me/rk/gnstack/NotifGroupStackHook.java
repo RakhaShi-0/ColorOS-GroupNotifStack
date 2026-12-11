@@ -45,6 +45,7 @@ public class NotifGroupStackHook {
     private static Field fBgNormal = null;
     private static Field fChildrenContainer = null;
     private static Field fPrivateLayout = null;
+    private static final ThreadLocal<Boolean> sInMenuHeightUpdate = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private static Field fMenuRow = null;
     private static Method mGetMenuView = null;
     private static Method mViewSetPivotY = null;
@@ -260,6 +261,45 @@ public class NotifGroupStackHook {
                         }
                     }
                 });
+            } catch (Throwable ignored) {}
+
+            // 2b. Native Swipe Menu Height Sync:
+            //     Feed exactParentH (instead of mainH + pad) to NotificationMenuRow.onParentHeightUpdate()
+            //     so ColorOS natively sizes, centers, and morphs the gear & trash icons for the parent card height!
+            try {
+                Class<?> expViewCls = XposedHelpers.findClass(
+                    "com.android.systemui.statusbar.notification.row.ExpandableView", lpparam.classLoader);
+                XposedHelpers.findAndHookMethod(expViewCls, "getActualHeight", new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (!Boolean.TRUE.equals(sInMenuHeightUpdate.get())) return;
+                        if (!rowCls.isInstance(param.thisObject)) return;
+                        if (!StackConfig.isEnabled()) return;
+                        int layers = getCollapsedGroupLayers(param.thisObject);
+                        if (layers <= 0) return;
+                        int h = (Integer) param.getResult();
+                        int ph = getParentHeightPx();
+                        if (h > ph) param.setResult(ph);
+                    }
+                });
+                XC_MethodHook menuHeightHook = new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        sInMenuHeightUpdate.set(Boolean.TRUE);
+                    }
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        sInMenuHeightUpdate.set(Boolean.FALSE);
+                    }
+                };
+                Class<?> menuRowCls = XposedHelpers.findClass(
+                    "com.android.systemui.statusbar.notification.row.NotificationMenuRow", lpparam.classLoader);
+                XposedBridge.hookAllMethods(menuRowCls, "onParentHeightUpdate", menuHeightHook);
+                try {
+                    Class<?> oplusMenuCls = XposedHelpers.findClass(
+                        "com.oplus.systemui.statusbar.notification.row.OplusNotificationMenuRow", lpparam.classLoader);
+                    XposedBridge.hookAllMethods(oplusMenuCls, "onParentHeightUpdate", menuHeightHook);
+                } catch (Throwable ignored) {}
             } catch (Throwable ignored) {}
 
             // 3. ATTACHED RENDER-NODE ARCHITECTURE:
@@ -680,10 +720,9 @@ public class NotifGroupStackHook {
             float cardLeft, float cardW, float inset, float top, float bottom, float radius,
             int fallbackColor, int brightVeilColor, int pbdAlpha, float effTx) throws Exception {
         float pbdLeft = cardLeft - effTx;
-        float clampMargin = 1.5f * sDensity + inset * 0.35f;
-        float left = Math.max(pbdLeft + clampMargin, cardLeft + inset);
-        float right = Math.min(pbdLeft + cardW - clampMargin, cardLeft + cardW - inset);
-        float effR = (Math.abs(effTx) > 1.0f) ? Math.max(radius, 18.0f * sDensity) : radius;
+        float left = Math.max(pbdLeft + inset, cardLeft + inset);
+        float right = Math.min(pbdLeft + cardW - inset, cardLeft + cardW - inset);
+        float effR = radius;
         int h = Math.round(bottom - top);
         int origW = Math.round(cardW);
         if (right - left <= 4f || h <= 4 || origW <= 4) return;
@@ -823,22 +862,6 @@ public class NotifGroupStackHook {
             float effTx = (Math.abs(bgTx) > 0.5f) ? bgTx
                 : (Math.abs(swipeTx) > 0.5f ? swipeTx
                 : (Math.abs(bgLeft) > 0.5f ? bgLeft : privTx));
-            if (effTx < -0.5f) {
-                try {
-                    if (fMenuRow == null) fMenuRow = findField(row.getClass(), "mMenuRow");
-                    if (fMenuRow != null) {
-                        Object menuRow = fMenuRow.get(row);
-                        if (menuRow != null) {
-                            if (mGetMenuView == null) mGetMenuView = menuRow.getClass().getMethod("getMenuView");
-                            Object mv = mGetMenuView.invoke(menuRow);
-                            if (mv instanceof View) {
-                                if (mViewSetTy == null) mViewSetTy = View.class.getMethod("setTranslationY", float.class);
-                                mViewSetTy.invoke(mv, -pad * 0.19f);
-                            }
-                        }
-                    }
-                } catch (Throwable ignored) {}
-            }
             float bgTy = (bg instanceof View && bgReady) ? (Float) mViewGetTy.invoke(bg) : 0f;
             float bgSx = (bg instanceof View && bgReady && mViewGetScaleX != null) ? (Float) mViewGetScaleX.invoke(bg) : 1.0f;
             float bgSy = (bg instanceof View && bgReady && mViewGetScaleY != null) ? (Float) mViewGetScaleY.invoke(bg) : 1.0f;
@@ -1066,9 +1089,30 @@ public class NotifGroupStackHook {
                     mCanvasScale.invoke(canvas, bgSx, bgSy, px, py);
                 }
                 mCanvasClipRect.invoke(canvas, cardLeft - 1.5f * sDensity, clipTopY, cardRight + 1.5f * sDensity, clipBotY);
-                // Exclude the (translucent blur) parent card shape (tucked 1.5px up so zero seam shows!)
+                // Exclude the (translucent blur) parent card shape (tucked 1px up so zero seam shows!)
+                // When bgReady==false (collapse handoff), match live child0 bottom so ANY parent height has 0px gap!
+                float parentCutBot = mainBottomY;
+                if (ms != null && !bgReady && fChildrenContainer != null) {
+                    try {
+                        Object ncc = fChildrenContainer.get(row);
+                        if (ncc != null && mGetAttachedChildren != null) {
+                            List<?> kids = (List<?>) mGetAttachedChildren.invoke(ncc);
+                            if (kids != null && !kids.isEmpty()) {
+                                Object c0 = kids.get(0);
+                                if (c0 instanceof View) {
+                                    float c0Bot = nccY + (Integer) mViewGetTop.invoke(c0) + (Float) mViewGetTy.invoke(c0)
+                                        + (Integer) mGetActualHeight.invoke(c0);
+                                    if (c0Bot > bgTy + 20f * sDensity && c0Bot < parentCutBot) {
+                                        parentCutBot = c0Bot;
+                                    }
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+                float cutTuck = !bgReady ? (6.0f * sDensity) : (1.0f * sDensity);
                 mPathReset.invoke(sPath);
-                mPathAddRound.invoke(sPath, cardLeft, bgTy, cardRight, mainBottomY - 0.5f * sDensity, pr, pr, sDirCw);
+                mPathAddRound.invoke(sPath, cardLeft, bgTy, cardRight, parentCutBot - cutTuck, pr, pr, sDirCw);
                 mCanvasClipOutPath.invoke(canvas, sPath);
 
                 // Draw Layer 1 FIRST, then clipOutPath(Layer 1) before drawing Layer 2!
@@ -1079,7 +1123,7 @@ public class NotifGroupStackHook {
                 }
 
                 if (layers >= 2 && effAlpha2 >= 0.02f) {
-                    if (effAlpha1 >= 0.75f && curBot1 - curTop1 > 6f) {
+                    if (effAlpha1 >= 0.15f && curBot1 - curTop1 > 6f) {
                         mPathReset.invoke(sPath);
                         mPathAddRound.invoke(sPath, cardLeft + curInset1, curTop1,
                             cardRight - curInset1, curBot1 - 0.5f * sDensity, curR1, curR1, sDirCw);

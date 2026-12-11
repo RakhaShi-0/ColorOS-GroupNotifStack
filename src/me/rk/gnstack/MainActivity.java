@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Stacked Notification Group Cards • v1.0.2");
+        subtitle.setText("Stacked Notification Group Cards • v1.0.3");
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         subtitle.setTextColor(textSecondary);
         subtitle.setPadding(0, dp(4), 0, dp(18));
@@ -147,6 +147,75 @@ public class MainActivity extends Activity {
         });
         root.addView(restartBtn, blp);
 
+        // Check for Updates Button (GitHub Releases: RakhaShi-0/ColorOS-GroupNotifStack)
+        final String currentVer = "1.0.3";
+        final String[] downloadUrlRef = new String[1];
+        Button updateBtn = new Button(this);
+        updateBtn.setText("Check for Updates");
+        updateBtn.setAllCaps(false);
+        updateBtn.setTextColor(textPrimary);
+        GradientDrawable updBg = new GradientDrawable();
+        updBg.setColor(cardColor);
+        updBg.setCornerRadius(dp(14));
+        updateBtn.setBackground(updBg);
+        updateBtn.setPadding(dp(16), dp(12), dp(16), dp(12));
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ulp.topMargin = dp(10);
+        updateBtn.setOnClickListener(v -> {
+            if (downloadUrlRef[0] != null) {
+                openUrl(downloadUrlRef[0]);
+                return;
+            }
+            updateBtn.setText("Checking GitHub...");
+            new Thread(() -> {
+                String latestTag = null;
+                String releaseUrl = "https://github.com/RakhaShi-0/ColorOS-GroupNotifStack/releases/latest";
+                try {
+                    java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
+                        new java.net.URL("https://api.github.com/repos/RakhaShi-0/ColorOS-GroupNotifStack/releases/latest").openConnection();
+                    conn.setConnectTimeout(6000);
+                    conn.setReadTimeout(6000);
+                    conn.setRequestProperty("Accept", "application/vnd.github+json");
+                    conn.setRequestProperty("User-Agent", "GNStack/" + currentVer);
+                    if (conn.getResponseCode() == 200) {
+                        java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(conn.getInputStream()));
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line);
+                        br.close();
+                        String body = sb.toString();
+                        latestTag = extractJsonString(body, "tag_name");
+                        String htmlUrl = extractJsonString(body, "html_url");
+                        if (htmlUrl != null && !htmlUrl.isEmpty()) releaseUrl = htmlUrl;
+                    }
+                    conn.disconnect();
+                } catch (Throwable ignored) {}
+                final String fTag = latestTag;
+                final String fUrl = releaseUrl;
+                Runnable uiTask = () -> {
+                    if (fTag == null || fTag.isEmpty()) {
+                        updateBtn.setText("Check for Updates");
+                        Toast.makeText(this, "Failed to check updates (check internet)", Toast.LENGTH_SHORT).show();
+                    } else {
+                        String clean = fTag.startsWith("v") ? fTag.substring(1) : fTag;
+                        if (isNewerVersion(clean, currentVer)) {
+                            downloadUrlRef[0] = fUrl;
+                            updateBtn.setText("Update available: " + fTag + " (Tap to Download)");
+                            Toast.makeText(this, "New version " + fTag + " available!", Toast.LENGTH_SHORT).show();
+                        } else {
+                            updateBtn.setText("Up to date (v" + currentVer + ")");
+                            Toast.makeText(this, "GNStack is up to date (v" + currentVer + ")", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                };
+                try {
+                    View.class.getMethod("post", Runnable.class).invoke(updateBtn, uiTask);
+                } catch (Throwable ignored) {}
+            }).start();
+        });
+        root.addView(updateBtn, ulp);
+
         TextView note = new TextView(this);
         note.setText("Live toggles apply immediately without restarting SystemUI.\nAuto-adapts to Screen Resolution, DPI, Portrait/Landscape, and Font Scale.");
         note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
@@ -205,5 +274,43 @@ public class MainActivity extends Activity {
 
     private int dp(float v) {
         return Math.round(v * mDensity);
+    }
+
+    private void openUrl(String url) {
+        try {
+            Class<?> uriCls = Class.forName("android.net.Uri");
+            Object uri = uriCls.getMethod("parse", String.class).invoke(null, url);
+            Class<?> intentCls = Class.forName("android.content.Intent");
+            Object intent = intentCls.getConstructor(String.class, uriCls)
+                .newInstance("android.intent.action.VIEW", uri);
+            Activity.class.getMethod("startActivity", intentCls).invoke(this, intent);
+        } catch (Throwable t) {
+            Toast.makeText(this, url, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private static String extractJsonString(String json, String key) {
+        String needle = "\"" + key + "\"";
+        int idx = json.indexOf(needle);
+        if (idx < 0) return null;
+        int colon = json.indexOf(':', idx + needle.length());
+        if (colon < 0) return null;
+        int q1 = json.indexOf('"', colon + 1);
+        if (q1 < 0) return null;
+        int q2 = json.indexOf('"', q1 + 1);
+        return (q2 > q1) ? json.substring(q1 + 1, q2) : null;
+    }
+
+    private static boolean isNewerVersion(String remote, String local) {
+        String[] r = remote.split("\\.");
+        String[] l = local.split("\\.");
+        int n = Math.max(r.length, l.length);
+        for (int i = 0; i < n; i++) {
+            int rv = 0, lv = 0;
+            try { if (i < r.length) rv = Integer.parseInt(r[i].replaceAll("[^0-9]", "")); } catch (Throwable ignored) {}
+            try { if (i < l.length) lv = Integer.parseInt(l[i].replaceAll("[^0-9]", "")); } catch (Throwable ignored) {}
+            if (rv != lv) return rv > lv;
+        }
+        return false;
     }
 }

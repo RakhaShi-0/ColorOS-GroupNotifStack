@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Stacked Notification Group Cards • v1.0.3");
+        subtitle.setText("Stacked Notification Group Cards • v1.0.4");
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         subtitle.setTextColor(textSecondary);
         subtitle.setPadding(0, dp(4), 0, dp(18));
@@ -109,6 +109,41 @@ public class MainActivity extends Activity {
         morphRow.setAlpha(masterEnabled ? 1.0f : 0.42f);
         toggleCard.addView(morphRow);
 
+        View blurDivider = new View(this);
+        blurDivider.setBackgroundColor(dark ? 0x1AFFFFFF : 0x14000000);
+        LinearLayout.LayoutParams blurDivLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
+        blurDivLp.setMargins(0, dp(12), 0, dp(12));
+        toggleCard.addView(blurDivider, blurDivLp);
+
+        final Switch blurSwitch = new Switch(this);
+        blurSwitch.setChecked(StackConfig.getInt(this, StackConfig.KEY_CHILD_BLUR, 1) != 0);
+        blurSwitch.setEnabled(masterEnabled);
+        final View blurRow = makeSwitchRow(
+            "Child Blur",
+            "Real-time blur on stacked child cards. Turn off if Notification Center feels laggy",
+            blurSwitch, textPrimary, textSecondary
+        );
+        blurRow.setAlpha(masterEnabled ? 1.0f : 0.42f);
+        toggleCard.addView(blurRow);
+        blurSwitch.setOnCheckedChangeListener((btn, isChecked) -> {
+            StackConfig.setInt(this, StackConfig.KEY_CHILD_BLUR, isChecked ? 1 : 0);
+        });
+
+        toggleCard.addView(makeDivider(dark));
+        toggleCard.addView(makeDivider(dark));
+        toggleCard.addView(makeStepperRow("Stack Layers",
+            "Stacked child layers behind the parent (1-3, 3 needs 4+ notifs)",
+            StackConfig.KEY_MAX_LAYERS, 3, 1, 3, 1, "", masterEnabled, textPrimary, textSecondary, accent));
+        toggleCard.addView(makeDivider(dark));
+        toggleCard.addView(makeStepperRow("Veil Strength",
+            "White overlay on child cards (0-200%)",
+            StackConfig.KEY_VEIL, 100, 0, 200, 20, "%", masterEnabled, textPrimary, textSecondary, accent));
+        toggleCard.addView(makeDivider(dark));
+        toggleCard.addView(makeStepperRow("Child Blur Opacity",
+            "Opacity of the blurred child cards (40-100%)",
+            StackConfig.KEY_BLUR_ALPHA, 100, 40, 100, 10, "%", masterEnabled, textPrimary, textSecondary, accent));
+
         morphSwitchRef[0] = morphSwitch;
         morphRowRef[0] = morphRow;
 
@@ -116,6 +151,8 @@ public class MainActivity extends Activity {
             StackConfig.setInt(this, StackConfig.KEY_ENABLED, isChecked ? 1 : 0);
             morphSwitchRef[0].setEnabled(isChecked);
             morphRowRef[0].setAlpha(isChecked ? 1.0f : 0.42f);
+            blurSwitch.setEnabled(isChecked);
+            blurRow.setAlpha(isChecked ? 1.0f : 0.42f);
         });
         morphSwitch.setOnCheckedChangeListener((btn, isChecked) -> {
             if (!masterSwitch.isChecked()) return;
@@ -148,7 +185,7 @@ public class MainActivity extends Activity {
         root.addView(restartBtn, blp);
 
         // Check for Updates Button (GitHub Releases: RakhaShi-0/ColorOS-GroupNotifStack)
-        final String currentVer = "1.0.3";
+        final String currentVer = "1.0.4";
         final String[] downloadUrlRef = new String[1];
         Button updateBtn = new Button(this);
         updateBtn.setText("Check for Updates");
@@ -171,6 +208,7 @@ public class MainActivity extends Activity {
             new Thread(() -> {
                 String latestTag = null;
                 String releaseUrl = "https://github.com/RakhaShi-0/ColorOS-GroupNotifStack/releases/latest";
+                String apkUrl = null;
                 try {
                     java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
                         new java.net.URL("https://api.github.com/repos/RakhaShi-0/ColorOS-GroupNotifStack/releases/latest").openConnection();
@@ -188,11 +226,14 @@ public class MainActivity extends Activity {
                         latestTag = extractJsonString(body, "tag_name");
                         String htmlUrl = extractJsonString(body, "html_url");
                         if (htmlUrl != null && !htmlUrl.isEmpty()) releaseUrl = htmlUrl;
+                        String dl = extractJsonString(body, "browser_download_url");
+                        if (dl != null && dl.endsWith(".apk")) apkUrl = dl;
                     }
                     conn.disconnect();
                 } catch (Throwable ignored) {}
                 final String fTag = latestTag;
-                final String fUrl = releaseUrl;
+                final String fUrl = (apkUrl != null) ? apkUrl : releaseUrl;
+                final boolean fDirect = apkUrl != null;
                 Runnable uiTask = () -> {
                     if (fTag == null || fTag.isEmpty()) {
                         updateBtn.setText("Check for Updates");
@@ -201,7 +242,7 @@ public class MainActivity extends Activity {
                         String clean = fTag.startsWith("v") ? fTag.substring(1) : fTag;
                         if (isNewerVersion(clean, currentVer)) {
                             downloadUrlRef[0] = fUrl;
-                            updateBtn.setText("Update available: " + fTag + " (Tap to Download)");
+                            updateBtn.setText("Update available: " + fTag + (fDirect ? " (Tap to Download APK)" : " (Tap to Open)"));
                             Toast.makeText(this, "New version " + fTag + " available!", Toast.LENGTH_SHORT).show();
                         } else {
                             updateBtn.setText("Up to date (v" + currentVer + ")");
@@ -274,6 +315,68 @@ public class MainActivity extends Activity {
 
     private int dp(float v) {
         return Math.round(v * mDensity);
+    }
+
+    private View makeDivider(boolean dark) {
+        View d = new View(this);
+        d.setBackgroundColor(dark ? 0x1AFFFFFF : 0x14000000);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
+        lp.setMargins(0, dp(12), 0, dp(12));
+        d.setLayoutParams(lp);
+        return d;
+    }
+
+    private LinearLayout makeStepperRow(String title, String sub, final String key, int def,
+            final int min, final int max, final int step, final String unit,
+            boolean enabled, int primary, int secondary, int accent) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setAlpha(enabled ? 1.0f : 0.42f);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        t.setTextColor(primary);
+        TextView st = new TextView(this);
+        st.setText(sub);
+        st.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        st.setTextColor(secondary);
+        texts.addView(t);
+        texts.addView(st);
+        row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        final int[] cur = { Math.max(min, Math.min(max, StackConfig.getInt(this, key, def))) };
+        final TextView val = new TextView(this);
+        val.setText(cur[0] + unit);
+        val.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        val.setTextColor(primary);
+        val.setGravity(Gravity.CENTER);
+
+        Button minus = new Button(this);
+        minus.setText("\u2212");
+        minus.setAllCaps(false);
+        minus.setTextColor(accent);
+        final Button plus = new Button(this);
+        plus.setText("+");
+        plus.setAllCaps(false);
+        plus.setTextColor(accent);
+        View.OnClickListener l = v -> {
+            int n = cur[0] + ((v == plus) ? step : -step);
+            n = Math.max(min, Math.min(max, n));
+            cur[0] = n;
+            val.setText(n + unit);
+            StackConfig.setInt(this, key, n);
+        };
+        minus.setOnClickListener(l);
+        plus.setOnClickListener(l);
+        row.addView(minus, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        row.addView(val, new LinearLayout.LayoutParams(dp(56), LinearLayout.LayoutParams.WRAP_CONTENT));
+        row.addView(plus, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        return row;
     }
 
     private void openUrl(String url) {

@@ -36,8 +36,18 @@ If a device or ROM does not expose Oplus `PlatformBlurDrawable`, the hook gracef
 
 1. **Reserved Stack Space & Exact Parent Height:** Hooks `ExpandableNotificationRow.getCollapsedHeight()` and `getIntrinsicHeight()` to reserve native space below collapsed group cards (`+16dp` for 2 notifications, `+26dp` for 3+) and keep the parent card locked to a crisp 2-line height (`64dp`, auto-scaled with `fontScale`).
 2. **Single-Notification Parent Layout:** Hooks `NotificationChildrenContainer.getMaxAllowedVisibleChildren` to return `1` when collapsed, and adjusts `HybridNotificationView.bind` to separate Title and Description cleanly onto 2 vertical lines (automatically reverting to default horizontal layout if disabled live).
-3. **Attached RenderNode Stacking:** Hooks `ExpandableNotificationRow.dispatchDraw(Canvas)` to draw the 1 or 2 narrower stacked child layers directly inside the row's own RenderNode — reusing the parent's cached native `PlatformBlurDrawable` with `clipOutPath` isolation (zero double-blur GPU overdraw, 100% attached during hover/press scale, scrolling, Lockscreen, Capsule transitions, and shade dismiss).
+3. **Attached RenderNode Stacking:** Hooks `ExpandableNotificationRow.dispatchDraw(Canvas)` to draw the 1 to 3 narrower stacked child layers (configurable) directly inside the row's own RenderNode — reusing the parent's cached native `PlatformBlurDrawable` with `clipOutPath` isolation (zero double-blur GPU overdraw, 100% attached during hover/press scale, scrolling, Lockscreen, Capsule transitions, and shade dismiss).
 4. **Card-to-Stack Collapse Morphing:** Captures the live geometry (`top`, `actualHeight`, `scaleX`, `alpha`, `clipBottom`) of expanded child rows right before `setChildrenExpanded(false)` and smoothly interpolates them into their final stacked slots using equal-alpha cross-dissolve and a cached `PathInterpolator(0.25, 0.92, 0.30, 1.0)`, synced with both ColorOS's `rowH` collapse and bottom-of-shade stacking shelf.
+
+## Settings (in the GNStack app)
+- **Enable Stacked Group Cards** - master switch.
+- **Collapse Morph Animation** - card-to-stack morph on collapse.
+- **Child Blur** - real-time blur on child cards (turn off if Notification Center lags).
+- **Stack Layers** (1-3) - the third layer needs a group with 4+ notifications.
+- **Veil Strength** (0-200%) and **Child Blur Opacity** (40-100%).
+- **Check for Updates** - opens the latest APK from GitHub Releases.
+
+If a hook fails on your ROM, the LSPosed log shows `HOOK FAILED [name]` and the related feature is disabled.
 
 ## License
 

@@ -189,7 +189,7 @@ public class NotifGroupStackHook {
                             if (h > pad + minMainH) {
                                 param.args[0] = Math.min(h - pad, exactParentH);
                             }
-                        } else if (h > exactParentH) {
+                        } else if (h > minMainH && h != exactParentH) {
                             Object ncc = mViewGetParent.invoke(parent);
                             if (ncc != null && ncc.getClass().getSimpleName().contains("ChildrenContainer")) {
                                 Object groupRow = mViewGetParent.invoke(ncc);
@@ -237,7 +237,7 @@ public class NotifGroupStackHook {
                 boolean.class, int.class, int.class, int.class, int.class, resyncHook);
             try {
                 XposedHelpers.findAndHookMethod(rowCls, "onAttachedChildrenCountChanged", resyncHook);
-            } catch (Throwable ignored) {}
+            } catch (Throwable t) { hookFailed("onAttachedChildrenCountChanged", t); }
             try {
                 XposedHelpers.findAndHookMethod(rowCls, "setChildrenExpanded", boolean.class, new XC_MethodHook() {
                     @Override
@@ -261,7 +261,7 @@ public class NotifGroupStackHook {
                         }
                     }
                 });
-            } catch (Throwable ignored) {}
+            } catch (Throwable t) { hookFailed("setChildrenExpanded", t); }
 
             // 2b. Native Swipe Menu Height Sync:
             //     Feed exactParentH (instead of mainH + pad) to NotificationMenuRow.onParentHeightUpdate()
@@ -299,8 +299,8 @@ public class NotifGroupStackHook {
                     Class<?> oplusMenuCls = XposedHelpers.findClass(
                         "com.oplus.systemui.statusbar.notification.row.OplusNotificationMenuRow", lpparam.classLoader);
                     XposedBridge.hookAllMethods(oplusMenuCls, "onParentHeightUpdate", menuHeightHook);
-                } catch (Throwable ignored) {}
-            } catch (Throwable ignored) {}
+                } catch (Throwable t) { hookFailed("OplusNotificationMenuRow.onParentHeightUpdate (optional)", t); }
+            } catch (Throwable t) { hookFailed("NotificationMenuRow.onParentHeightUpdate (swipe menu clipping fix disabled)", t); }
 
             // 3. ATTACHED RENDER-NODE ARCHITECTURE:
             //    Hook ExpandableNotificationRow.dispatchDraw(Canvas) [beforeHookedMethod]!
@@ -380,7 +380,7 @@ public class NotifGroupStackHook {
                     }
                 });
             } catch (Throwable t) {
-                XposedBridge.log(TAG + ": blur clamp hook failed: " + t);
+                hookFailed("BackgroundBlurDrawable.draw (blur clamp)", t);
             }
 
             // 5. Show ONLY 1 notification in collapsed group parent natively via NotificationChildrenContainer!
@@ -463,10 +463,11 @@ public class NotifGroupStackHook {
                 });
                 XposedBridge.log(TAG + ": Hooked HybridNotificationView.bind for 2-line Title + Description");
             } catch (Throwable t) {
-                XposedBridge.log(TAG + ": HybridNotificationView hook failed: " + t.getMessage());
+                hookFailed("HybridNotificationView.bind", t);
             }
 
-            XposedBridge.log(TAG + ": Loaded NSSL.drawChild Stacked Group Cards v5.7 in com.android.systemui");
+            XposedBridge.log(TAG + ": Loaded in com.android.systemui (" + sHookFailures + " hook failure(s))"
+                + (sHookFailures > 0 ? " - ROM may differ from ColorOS 16, some features are disabled" : ""));
         } catch (Throwable t) {
             XposedBridge.log(TAG + ": Init failed: " + t.getMessage());
         }
@@ -590,14 +591,14 @@ public class NotifGroupStackHook {
         long startMs;
         int layers;
         int startRowH;
-        final java.lang.ref.WeakReference<?>[] childRef = new java.lang.ref.WeakReference<?>[2];
-        final float[] handoffTop = new float[2];
-        final float[] handoffH = new float[2];
-        final float[] handoffScaleX = new float[2];
-        final float[] startAlpha = new float[2];
-        final boolean[] fromBottomStack = new boolean[2];
-        final boolean[] handedOff = new boolean[2];
-        final long[] handoffMs = new long[2];
+        final java.lang.ref.WeakReference<?>[] childRef = new java.lang.ref.WeakReference<?>[3];
+        final float[] handoffTop = new float[3];
+        final float[] handoffH = new float[3];
+        final float[] handoffScaleX = new float[3];
+        final float[] startAlpha = new float[3];
+        final boolean[] fromBottomStack = new boolean[3];
+        final boolean[] handedOff = new boolean[3];
+        final long[] handoffMs = new long[3];
         boolean loggedHandoff;
     }
 
@@ -657,7 +658,7 @@ public class NotifGroupStackHook {
             ms.layers = layers;
             ms.startRowH = (Integer) mGetActualHeight.invoke(row);
             float defH = (float) getParentHeightPx();
-            for (int k = 0; k < layers && k < 2; k++) {
+            for (int k = 0; k < layers && k < 3; k++) {
                 ms.handoffScaleX[k] = 1.0f;
                 ms.startAlpha[k] = 1.0f;
                 int childIdx = k + 1;
@@ -775,6 +776,11 @@ public class NotifGroupStackHook {
             mRectSet.invoke(sRectF, left, top, right, bottom);
             mPaintSetColor.invoke(sFillPaint, fallbackColor);
             mCanvasDrawRoundRect.invoke(canvas, sRectF, radius, radius, sFillPaint);
+            // Veil must apply with child blur OFF too
+            if ((brightVeilColor >>> 24) > 0) {
+                mPaintSetColor.invoke(sFillPaint, brightVeilColor);
+                mCanvasDrawRoundRect.invoke(canvas, sRectF, radius, radius, sFillPaint);
+            }
         }
     }
 
@@ -893,10 +899,19 @@ public class NotifGroupStackHook {
             float endBot1 = mainBottomY + 12.0f * sDensity;
             float endTop2 = bgTy + 21.5f * sDensity;
             float endBot2 = mainBottomY + 21.5f * sDensity;
+            float targetInset3 = Math.min(42f * sDensity, cardW * 0.132f);
+            float r3 = 12.0f * sDensity;
+            float endTop3 = bgTy + 31.0f * sDensity;
+            float endBot3 = mainBottomY + 31.0f * sDensity;
+            final float[] eTopA = { endTop1, endTop2, endTop3 };
+            final float[] eBotA = { endBot1, endBot2, endBot3 };
+            final float[] eInA = { targetInset1, targetInset2, targetInset3 };
+            final float[] eRA = { r1, r2, r3 };
 
             // Compute per-layer geometry & equal-alpha cross-dissolve (ZERO double-stack blink!)
             float curTop1 = endTop1, curBot1 = endBot1, curInset1 = targetInset1, curR1 = r1, effAlpha1 = alpha;
             float curTop2 = endTop2, curBot2 = endBot2, curInset2 = targetInset2, curR2 = r2, effAlpha2 = alpha;
+            float curTop3 = endTop3, curBot3 = endBot3, curInset3 = targetInset3, curR3 = r3, effAlpha3 = alpha;
 
             if (ms != null) {
                 long nowMs = System.nanoTime() / 1_000_000L;
@@ -919,11 +934,11 @@ public class NotifGroupStackHook {
                     }
                 } catch (Throwable ignored) {}
 
-                for (int k = 0; k < layers && k < 2; k++) {
-                    float endTop = (k == 0) ? endTop1 : endTop2;
-                    float endBot = (k == 0) ? endBot1 : endBot2;
-                    float targetInset = (k == 0) ? targetInset1 : targetInset2;
-                    float endR = (k == 0) ? r1 : r2;
+                for (int k = 0; k < layers && k < 3; k++) {
+                    float endTop = eTopA[k];
+                    float endBot = eBotA[k];
+                    float targetInset = eInA[k];
+                    float endR = eRA[k];
 
                     // Inspect live expanded child row for seamless handoff & equal-alpha cross-dissolve
                     float chAlpha = 0f;
@@ -996,7 +1011,7 @@ public class NotifGroupStackHook {
                     } else {
                         // Sync with ColorOS's live rowH collapse so cards ride visibly right above the rising
                         // next notification, then settle calmly into stacked slots (Child 1 = 320ms, Child 2 = 360ms).
-                        float dur = (k == 0) ? 320.0f : 360.0f;
+                        float dur = (k == 0) ? 320.0f : (k == 1 ? 360.0f : 400.0f);
                         float rawT = Math.max(0f, Math.min(1f, (nowMs - ms.handoffMs[k]) / dur));
                         int colH = exactParentH + pad;
                         float heightT = 1.0f;
@@ -1056,8 +1071,10 @@ public class NotifGroupStackHook {
 
                     if (k == 0) {
                         curTop1 = curTop; curBot1 = curBot; curInset1 = curInset; curR1 = curR; effAlpha1 = layerAlpha;
-                    } else {
+                    } else if (k == 1) {
                         curTop2 = curTop; curBot2 = curBot; curInset2 = curInset; curR2 = curR; effAlpha2 = layerAlpha;
+                    } else {
+                        curTop3 = curTop; curBot3 = curBot; curInset3 = curInset; curR3 = curR; effAlpha3 = layerAlpha;
                     }
                 }
 
@@ -1071,15 +1088,18 @@ public class NotifGroupStackHook {
                 }
             }
 
-            if (effAlpha1 < 0.02f && (layers < 2 || effAlpha2 < 0.02f)) return;
+            if (effAlpha1 < 0.02f && (layers < 2 || effAlpha2 < 0.02f) && (layers < 3 || effAlpha3 < 0.02f)) return;
 
             Object pbd = (bg != null) ? sBgToPbd.get(bg) : null;
 
             // Child 1 slightly brighter than parent; Child 2 slightly brighter than Child 1 (native blur preserved!)
-            int veil1 = applyAlpha(dark ? 0x16FFFFFF : 0x18FFFFFF, effAlpha1);
-            int veil2 = applyAlpha(dark ? 0x26FFFFFF : 0x28FFFFFF, effAlpha2);
+            float veilK = StackConfig.getVeilScale();
+            int veil1 = applyAlpha(dark ? 0x16FFFFFF : 0x18FFFFFF, effAlpha1 * veilK);
+            int veil2 = applyAlpha(dark ? 0x26FFFFFF : 0x28FFFFFF, effAlpha2 * veilK);
             int c1 = applyAlpha(dark ? 0xC82E2E31 : 0xD8F0F3F8, effAlpha1);
             int c2 = applyAlpha(dark ? 0xBC38383C : 0xD0F7F9FC, effAlpha2);
+            int veil3 = applyAlpha(dark ? 0x34FFFFFF : 0x38FFFFFF, effAlpha3 * veilK);
+            int c3 = applyAlpha(dark ? 0xB0404044 : 0xC8FAFBFE, effAlpha3);
 
             mCanvasSave.invoke(canvas);
             try {
@@ -1117,9 +1137,10 @@ public class NotifGroupStackHook {
 
                 // Draw Layer 1 FIRST, then clipOutPath(Layer 1) before drawing Layer 2!
                 // Eliminates double-blur GPU overdraw AND double-opacity overlap during morphing!
+                final Object blurPbd = (pbd != null && StackConfig.isChildBlurEnabled()) ? pbd : null;
                 if (effAlpha1 >= 0.02f) {
-                    drawChildWithParentBlur(canvas, pbd, cardLeft, cardW, curInset1, curTop1, curBot1,
-                        curR1, c1, veil1, Math.round(245f * effAlpha1), effTx);
+                    drawChildWithParentBlur(canvas, blurPbd, cardLeft, cardW, curInset1, curTop1, curBot1,
+                        curR1, c1, veil1, Math.round(245f * effAlpha1 * StackConfig.getBlurAlphaScale()), effTx);
                 }
 
                 if (layers >= 2 && effAlpha2 >= 0.02f) {
@@ -1129,8 +1150,19 @@ public class NotifGroupStackHook {
                             cardRight - curInset1, curBot1 - 0.5f * sDensity, curR1, curR1, sDirCw);
                         mCanvasClipOutPath.invoke(canvas, sPath);
                     }
-                    drawChildWithParentBlur(canvas, pbd, cardLeft, cardW, curInset2, curTop2, curBot2,
-                        curR2, c2, veil2, Math.round(235f * effAlpha2), effTx);
+                    drawChildWithParentBlur(canvas, blurPbd, cardLeft, cardW, curInset2, curTop2, curBot2,
+                        curR2, c2, veil2, Math.round(235f * effAlpha2 * StackConfig.getBlurAlphaScale()), effTx);
+                }
+
+                if (layers >= 3 && effAlpha3 >= 0.02f) {
+                    if (effAlpha2 >= 0.15f && curBot2 - curTop2 > 6f) {
+                        mPathReset.invoke(sPath);
+                        mPathAddRound.invoke(sPath, cardLeft + curInset2, curTop2,
+                            cardRight - curInset2, curBot2 - 0.5f * sDensity, curR2, curR2, sDirCw);
+                        mCanvasClipOutPath.invoke(canvas, sPath);
+                    }
+                    drawChildWithParentBlur(canvas, blurPbd, cardLeft, cardW, curInset3, curTop3, curBot3,
+                        curR3, c3, veil3, Math.round(225f * effAlpha3 * StackConfig.getBlurAlphaScale()), effTx);
                 }
 
                 if (!sLoggedFirst) {
@@ -1241,7 +1273,28 @@ public class NotifGroupStackHook {
         return null;
     }
 
+    // Single-entry cache: the same row is queried many times within one frame (draw + height hooks).
+    private static int sHookFailures = 0;
+
+    private static void hookFailed(String what, Throwable t) {
+        sHookFailures++;
+        XposedBridge.log(TAG + ": HOOK FAILED [" + what + "]: " + t);
+    }
+
+    private static Object sLayerCacheRow = null;
+    private static long sLayerCacheMs = 0L;
+    private static int sLayerCacheVal = 0;
+
     private static int getRawGroupLayers(Object row) {
+        if (row == null) return 0;
+        long now = System.nanoTime() / 1_000_000L;
+        if (row == sLayerCacheRow && now - sLayerCacheMs < 3L) return sLayerCacheVal;
+        int v = computeRawGroupLayers(row);
+        sLayerCacheRow = row; sLayerCacheMs = now; sLayerCacheVal = v;
+        return v;
+    }
+
+    private static int computeRawGroupLayers(Object row) {
         if (row == null || !StackConfig.isEnabled()) return 0;
         try {
             Boolean isSum = (Boolean) mIsSummary.invoke(row);
@@ -1250,7 +1303,7 @@ public class NotifGroupStackHook {
             if (children == null) return 0;
             int count = children.size();
             if (count < 2) return 0;
-            return (count >= 3) ? 2 : 1;
+            return Math.min(StackConfig.getMaxLayers(), (count >= 4) ? 3 : ((count >= 3) ? 2 : 1));
         } catch (Throwable ignored) {
             return 0;
         }
@@ -1272,7 +1325,8 @@ public class NotifGroupStackHook {
     }
 
     private static int getStackPadPx(int layers) {
-        return (layers >= 2) ? (int) (26.0f * sDensity + 0.5f) : (int) (16.0f * sDensity + 0.5f);
+        return (layers >= 3) ? (int) (36.0f * sDensity + 0.5f)
+            : (layers >= 2) ? (int) (26.0f * sDensity + 0.5f) : (int) (16.0f * sDensity + 0.5f);
     }
 
     private static boolean isDarkTheme(Object view) {

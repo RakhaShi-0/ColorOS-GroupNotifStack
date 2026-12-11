@@ -12,9 +12,17 @@ import java.lang.reflect.Method;
 public final class StackConfig {
     public static final String KEY_ENABLED = "gnstack_enabled";
     public static final String KEY_MORPH = "gnstack_collapse_morph";
+    public static final String KEY_CHILD_BLUR = "gnstack_child_blur";
+    public static final String KEY_MAX_LAYERS = "gnstack_max_layers";      // 1..3
+    public static final String KEY_VEIL = "gnstack_veil_pct";              // 0..200 (%)
+    public static final String KEY_BLUR_ALPHA = "gnstack_blur_alpha_pct";  // 40..100 (%)
 
     private static volatile boolean sEnabled = true;
     private static volatile boolean sMorph = true;
+    private static volatile boolean sChildBlur = true;
+    private static volatile int sMaxLayers = 3;
+    private static volatile float sVeil = 1.0f;
+    private static volatile float sBlurAlpha = 1.0f;
     private static volatile long sLastSyncMs = 0L;
     private static volatile ContentResolver sResolver = null;
 
@@ -40,6 +48,10 @@ public final class StackConfig {
             if (cr == null) return;
             sEnabled = Settings.Global.getInt(cr, KEY_ENABLED, 1) != 0;
             sMorph = Settings.Global.getInt(cr, KEY_MORPH, 1) != 0;
+            sChildBlur = Settings.Global.getInt(cr, KEY_CHILD_BLUR, 1) != 0;
+            sMaxLayers = Math.max(1, Math.min(3, Settings.Global.getInt(cr, KEY_MAX_LAYERS, 3)));
+            sVeil = Math.max(0, Math.min(200, Settings.Global.getInt(cr, KEY_VEIL, 100))) / 100f;
+            sBlurAlpha = Math.max(40, Math.min(100, Settings.Global.getInt(cr, KEY_BLUR_ALPHA, 100))) / 100f;
         } catch (Throwable ignored) {}
     }
 
@@ -52,6 +64,15 @@ public final class StackConfig {
         syncIfNeeded();
         return sEnabled && sMorph;
     }
+
+    public static boolean isChildBlurEnabled() {
+        syncIfNeeded();
+        return sChildBlur;
+    }
+
+    public static int getMaxLayers() { syncIfNeeded(); return sMaxLayers; }
+    public static float getVeilScale() { syncIfNeeded(); return sVeil; }
+    public static float getBlurAlphaScale() { syncIfNeeded(); return sBlurAlpha; }
 
     public static void setInt(Context ctx, String key, int value) {
         try {

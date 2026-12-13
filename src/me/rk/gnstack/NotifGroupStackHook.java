@@ -36,6 +36,8 @@ public class NotifGroupStackHook {
     private static Method mAreChildrenExpanded = null;
     private static Method mGetAttachedChildren = null;
     private static Method mGetActualHeight = null;
+    private static Method mNotifyHeightChanged = null;
+    private static final java.util.WeakHashMap<Object, Integer> sRowConfigSpec = new java.util.WeakHashMap<>();
     private static Method mGetTranslation = null;
     private static Method mGetCollapsedHeight = null;
     private static Method mGetClipTop = null;
@@ -46,10 +48,6 @@ public class NotifGroupStackHook {
     private static Field fChildrenContainer = null;
     private static Field fPrivateLayout = null;
     private static final ThreadLocal<Boolean> sInMenuHeightUpdate = ThreadLocal.withInitial(() -> Boolean.FALSE);
-    private static Field fMenuRow = null;
-    private static Method mGetMenuView = null;
-    private static Method mViewSetPivotY = null;
-    private static Method mViewSetScaleY = null;
     private static Field fBgActualWidth = null;
     private static Field fBgExpandAnimRunning = null;
     private static Field fBgNormalColor = null;
@@ -123,6 +121,7 @@ public class NotifGroupStackHook {
             mAreChildrenExpanded = rowCls.getMethod("areChildrenExpanded");
             mGetAttachedChildren = rowCls.getMethod("getAttachedChildren");
             mGetActualHeight = rowCls.getMethod("getActualHeight");
+            try { mNotifyHeightChanged = rowCls.getMethod("notifyHeightChanged", boolean.class); } catch (Throwable ignored) {}
             try { mGetTranslation = rowCls.getMethod("getTranslation"); } catch (Throwable ignored) {}
             try {
                 mGetClipTop = rowCls.getMethod("getClipTopAmount");
@@ -146,8 +145,7 @@ public class NotifGroupStackHook {
                     if (layers <= 0) return;
                     Integer orig = (Integer) param.getResult();
                     if (orig != null && orig > 0) {
-                        int exactParentH = getParentHeightPx();
-                        param.setResult(exactParentH + getStackPadPx(layers));
+                        param.setResult(getParentHeightPx() + getStackPadPx(layers));
                     }
                 }
             });
@@ -162,8 +160,7 @@ public class NotifGroupStackHook {
                     } catch (Throwable ignored) {}
                     Integer orig = (Integer) param.getResult();
                     if (orig != null && orig > 0) {
-                        int exactParentH = getParentHeightPx();
-                        param.setResult(exactParentH + getStackPadPx(layers));
+                        param.setResult(getParentHeightPx() + getStackPadPx(layers));
                     }
                 }
             });
@@ -176,8 +173,7 @@ public class NotifGroupStackHook {
                     Object bgView = param.thisObject;
                     if (!(bgView instanceof View) || mViewGetParent == null) return;
                     try {
-                        if (fBgExpandAnimRunning != null && fBgExpandAnimRunning.getBoolean(bgView)) return;
-                        Object parent = mViewGetParent.invoke(bgView);
+                                                Object parent = mViewGetParent.invoke(bgView);
                         if (parent == null || !rowCls.isInstance(parent)) return;
 
                         int h = (Integer) param.args[0];
@@ -299,7 +295,7 @@ public class NotifGroupStackHook {
                     Class<?> oplusMenuCls = XposedHelpers.findClass(
                         "com.oplus.systemui.statusbar.notification.row.OplusNotificationMenuRow", lpparam.classLoader);
                     XposedBridge.hookAllMethods(oplusMenuCls, "onParentHeightUpdate", menuHeightHook);
-                } catch (Throwable t) { hookFailed("OplusNotificationMenuRow.onParentHeightUpdate (optional)", t); }
+                } catch (Throwable t) { XposedBridge.log(TAG + ": Optional hook skipped [OplusNotificationMenuRow]"); }
             } catch (Throwable t) { hookFailed("NotificationMenuRow.onParentHeightUpdate (swipe menu clipping fix disabled)", t); }
 
             // 3. ATTACHED RENDER-NODE ARCHITECTURE:
@@ -466,10 +462,31 @@ public class NotifGroupStackHook {
                 hookFailed("HybridNotificationView.bind", t);
             }
 
+            // 6. Track Keyguard/Lockscreen state for separate Lockscreen toggle (0% draw overhead)
+            try {
+                Class<?> sbcCls = XposedHelpers.findClassIfExists(
+                    "com.android.systemui.statusbar.StatusBarStateControllerImpl", lpparam.classLoader);
+                if (sbcCls != null) {
+                    XposedBridge.hookAllMethods(sbcCls, "setState", new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            if (param.args != null && param.args.length > 0 && param.args[0] instanceof Integer) {
+                                int st = (Integer) param.args[0];
+                                sOnKeyguard = (st == 1 || st == 2);
+                            }
+                        }
+                    });
+                }
+            } catch (Throwable t) {
+                hookFailed("StatusBarStateControllerImpl.setState (optional)", t);
+            }
+
+            StackConfig.reportHookHealth(sHookFailures);
             XposedBridge.log(TAG + ": Loaded in com.android.systemui (" + sHookFailures + " hook failure(s))"
                 + (sHookFailures > 0 ? " - ROM may differ from ColorOS 16, some features are disabled" : ""));
         } catch (Throwable t) {
-            XposedBridge.log(TAG + ": Init failed: " + t.getMessage());
+            hookFailed("SystemUI Init", t);
+            StackConfig.reportHookHealth(sHookFailures);
         }
     }
 
@@ -814,8 +831,17 @@ public class NotifGroupStackHook {
             if (rowH <= pad + minMainH) return;
 
             int exactParentH = getParentHeightPx();
-            // Always lock collapsed parent card height to exactParentH (shrinks naturally if rowH - pad < exactParentH)
-            int mainH = Math.min(rowH - pad, exactParentH);
+            int curSpec = (StackConfig.getParentHeightDp() << 4) | (StackConfig.getStackDepth() << 2) | StackConfig.getMaxLayers();
+            if (ms == null && bgReady && mNotifyHeightChanged != null) {
+                Integer prevSpec = sRowConfigSpec.get(row);
+                if (prevSpec == null || prevSpec != curSpec) {
+                    sRowConfigSpec.put(row, curSpec);
+                    if (Math.abs(rowH - (exactParentH + pad)) > 2) {
+                        try { mNotifyHeightChanged.invoke(row, false); } catch (Throwable ignored) {}
+                    }
+                }
+            }
+            int mainH = (ms == null && bgReady) ? exactParentH : Math.min(rowH - pad, exactParentH);
             int clipTop = (mGetClipTop != null) ? (Integer) mGetClipTop.invoke(row) : 0;
             int clipBot = (mGetClipBottom != null) ? (Integer) mGetClipBottom.invoke(row) : 0;
             int visibleH = rowH - clipBot;
@@ -824,9 +850,14 @@ public class NotifGroupStackHook {
             // (Fixes children popping out early near the top edge in Landscape & Portrait scrolling)
             if (visibleH <= mainH + 2 || clipTop >= visibleH - 2) return;
 
-            // Lock parent background bottom to exact mainH right before super.dispatchDraw draws it!
+            // Lock parent background bottom & actualHeight to exact mainH right before super.dispatchDraw draws it!
             if (bg instanceof View) {
-                try { setBgBottom(bg, mainH); } catch (Throwable ignored) {}
+                try {
+                    if (bgReady && mBgSetActualHeight != null && (Integer) mViewGetBottom.invoke(bg) != mainH) {
+                        mBgSetActualHeight.invoke(bg, mainH);
+                    }
+                    setBgBottom(bg, mainH);
+                } catch (Throwable ignored) {}
             }
             // Only read mChildrenContainer vertical offset during active collapse morph (0 reflection overhead at rest!)
             float nccY = 0f;
@@ -895,14 +926,15 @@ public class NotifGroupStackHook {
             float pr = 16.0f * sDensity;
             float r1 = 15.0f * sDensity;
             float r2 = 13.5f * sDensity;
-            float endTop1 = bgTy + 12.0f * sDensity;
-            float endBot1 = mainBottomY + 12.0f * sDensity;
-            float endTop2 = bgTy + 21.5f * sDensity;
-            float endBot2 = mainBottomY + 21.5f * sDensity;
+            float[] steps = getStackStepsDp();
+            float endTop1 = bgTy + steps[0] * sDensity;
+            float endBot1 = mainBottomY + steps[0] * sDensity;
+            float endTop2 = bgTy + steps[1] * sDensity;
+            float endBot2 = mainBottomY + steps[1] * sDensity;
             float targetInset3 = Math.min(42f * sDensity, cardW * 0.132f);
             float r3 = 12.0f * sDensity;
-            float endTop3 = bgTy + 31.0f * sDensity;
-            float endBot3 = mainBottomY + 31.0f * sDensity;
+            float endTop3 = bgTy + steps[2] * sDensity;
+            float endBot3 = mainBottomY + steps[2] * sDensity;
             final float[] eTopA = { endTop1, endTop2, endTop3 };
             final float[] eBotA = { endBot1, endBot2, endBot3 };
             final float[] eInA = { targetInset1, targetInset2, targetInset3 };
@@ -1116,7 +1148,7 @@ public class NotifGroupStackHook {
                     try {
                         Object ncc = fChildrenContainer.get(row);
                         if (ncc != null && mGetAttachedChildren != null) {
-                            List<?> kids = (List<?>) mGetAttachedChildren.invoke(ncc);
+                            List<?> kids = (List<?>) mGetAttachedChildren.invoke(row);
                             if (kids != null && !kids.isEmpty()) {
                                 Object c0 = kids.get(0);
                                 if (c0 instanceof View) {
@@ -1130,7 +1162,7 @@ public class NotifGroupStackHook {
                         }
                     } catch (Throwable ignored) {}
                 }
-                float cutTuck = !bgReady ? (6.0f * sDensity) : (1.0f * sDensity);
+                float cutTuck = !bgReady ? (Math.min(6.0f, steps[0] * 0.55f) * sDensity) : (1.0f * sDensity);
                 mPathReset.invoke(sPath);
                 mPathAddRound.invoke(sPath, cardLeft, bgTy, cardRight, parentCutBot - cutTuck, pr, pr, sDirCw);
                 mCanvasClipOutPath.invoke(canvas, sPath);
@@ -1275,6 +1307,7 @@ public class NotifGroupStackHook {
 
     // Single-entry cache: the same row is queried many times within one frame (draw + height hooks).
     private static int sHookFailures = 0;
+    private static volatile boolean sOnKeyguard = false;
 
     private static void hookFailed(String what, Throwable t) {
         sHookFailures++;
@@ -1296,6 +1329,7 @@ public class NotifGroupStackHook {
 
     private static int computeRawGroupLayers(Object row) {
         if (row == null || !StackConfig.isEnabled()) return 0;
+        if (sOnKeyguard && !StackConfig.isLockscreenEnabled()) return 0;
         try {
             Boolean isSum = (Boolean) mIsSummary.invoke(row);
             if (isSum == null || !isSum) return 0;
@@ -1321,12 +1355,28 @@ public class NotifGroupStackHook {
 
     private static int getParentHeightPx() {
         float mul = (sFontScale > 1.02f) ? Math.min(1.35f, 1.0f + (sFontScale - 1.0f) * 0.65f) : 1.0f;
-        return (int) (64.0f * sDensity * mul + 0.5f);
+        return (int) ((float) StackConfig.getParentHeightDp() * sDensity * mul + 0.5f);
+    }
+
+    private static final float[][] STACK_STEPS_DP = {
+        { 8.0f, 15.0f, 21.5f },  // 0 = Compact
+        { 12.0f, 21.5f, 31.0f }, // 1 = Normal
+        { 16.0f, 28.5f, 40.5f }  // 2 = Deep
+    };
+    private static final float[][] STACK_PADS_DP = {
+        { 12.0f, 19.0f, 25.5f }, // 0 = Compact
+        { 16.0f, 26.0f, 36.0f }, // 1 = Normal
+        { 20.0f, 33.0f, 45.0f }  // 2 = Deep
+    };
+
+    private static float[] getStackStepsDp() {
+        return STACK_STEPS_DP[StackConfig.getStackDepth()];
     }
 
     private static int getStackPadPx(int layers) {
-        return (layers >= 3) ? (int) (36.0f * sDensity + 0.5f)
-            : (layers >= 2) ? (int) (26.0f * sDensity + 0.5f) : (int) (16.0f * sDensity + 0.5f);
+        float[] pads = STACK_PADS_DP[StackConfig.getStackDepth()];
+        float dp = (layers >= 3) ? pads[2] : (layers >= 2 ? pads[1] : pads[0]);
+        return (int) (dp * sDensity + 0.5f);
     }
 
     private static boolean isDarkTheme(Object view) {

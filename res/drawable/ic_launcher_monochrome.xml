@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Monochrome stacked deck silhouette -->
+    <path
+        android:fillColor="#000000"
+        android:fillAlpha="0.45"
+        android:pathData="M39.8,50.7h28.4a4.3,4.3 0,0 1,4.3 4.3v12.4a4.3,4.3 0,0 1,-4.3 4.3h-28.4a4.3,4.3 0,0 1,-4.3 -4.3v-12.4a4.3,4.3 0,0 1,4.3 -4.3z" />
+    <path
+        android:fillColor="#000000"
+        android:fillAlpha="0.7"
+        android:pathData="M36.5,45.4h35a5,5 0,0 1,5 5v11.8a5,5 0,0 1,-5 5h-35a5,5 0,0 1,-5 -5v-11.8a5,5 0,0 1,5 -5z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M33.6,38.8h40.8a6,6 0,0 1,6 6v11.1a6,6 0,0 1,-6 6h-40.8a6,6 0,0 1,-6 -6v-11.1a6,6 0,0 1,6 -6z" />
+</vector>

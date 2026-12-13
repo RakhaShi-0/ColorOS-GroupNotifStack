@@ -40,14 +40,17 @@ If a device or ROM does not expose Oplus `PlatformBlurDrawable`, the hook gracef
 4. **Card-to-Stack Collapse Morphing:** Captures the live geometry (`top`, `actualHeight`, `scaleX`, `alpha`, `clipBottom`) of expanded child rows right before `setChildrenExpanded(false)` and smoothly interpolates them into their final stacked slots using equal-alpha cross-dissolve and a cached `PathInterpolator(0.25, 0.92, 0.30, 1.0)`, synced with both ColorOS's `rowH` collapse and bottom-of-shade stacking shelf.
 
 ## Settings (in the GNStack app)
-- **Enable Stacked Group Cards** - master switch.
-- **Collapse Morph Animation** - card-to-stack morph on collapse.
-- **Child Blur** - real-time blur on child cards (turn off if Notification Center lags).
-- **Stack Layers** (1-3) - the third layer needs a group with 4+ notifications.
-- **Veil Strength** (0-200%) and **Child Blur Opacity** (40-100%).
-- **Check for Updates** - opens the latest APK from GitHub Releases.
+- **Live Stack Preview** - real-time preview of stack layers, parent height, stack depth, veil, and blur opacity.
+- **Enable stacked group cards** - master switch (collapse morph animation is always active when enabled).
+- **Show on lockscreen** - apply stacked group cards on lockscreen notifications.
+- **Child blur** - live native blur on stacked child layers.
+- **Stack layers** (`1–3`) - visible child layers behind the parent card (3 requires 4+ notifications).
+- **Parent height** (`62–76 dp`) - collapsed parent card height.
+- **Stack depth** (`Compact` / `Normal` / `Deep`) - vertical spacing between stacked child layers.
+- **Veil strength** (`0–200%`) and **Child blur opacity** (`40–100%`).
+- **Reset defaults** & **Check updates** - one-tap reset and in-app changelog/release dialog.
 
-If a hook fails on your ROM, the LSPosed log shows `HOOK FAILED [name]` and the related feature is disabled.
+Hook health is reported live in the app header (`Hooks OK`, `Pending`, `X hook warn`, or `Inactive`), and any failed hook logs `HOOK FAILED [name]` in LSPosed.
 
 ## License
 
